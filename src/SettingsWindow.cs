@@ -108,6 +108,12 @@ public sealed class SettingsWindow : FluentWindow
         pageScroll.ScrollToTop();
     }
 
+    /// <summary>Shows languages and the style as last picked on a card, the pill or the tray menu while this was open.</summary>
+    public void Refresh()
+    {
+        if (current == Page.Usage) Build();
+    }
+
     private void Rebuild() => Dispatcher.BeginInvoke(Build);
 
     /// <summary>Saves the key, address and model fields, which otherwise save when they lose focus.</summary>
@@ -192,6 +198,10 @@ public sealed class SettingsWindow : FluentWindow
             settings.Save();
         };
         page.Children.Add(Card(SymbolRegular.Translate24, L.TranslateTarget, L.TranslateTargetNote, target));
+
+        var style = Combo(TranslateStyles.All.Select(L.StyleName).ToArray(), Array.IndexOf(TranslateStyles.All, settings.Style));
+        style.SelectionChanged += (_, _) => settings.Style = TranslateStyles.All[style.SelectedIndex];
+        page.Children.Add(Card(SymbolRegular.CommentQuote24, L.TranslateStyleTitle, L.TranslateStyleNote, style));
 
         var reading = Combo(Languages.All.Select(l => l.Label).ToArray(), Languages.All.ToList().FindIndex(l => l.Code == settings.ScreenshotTarget));
         reading.SelectionChanged += (_, _) =>

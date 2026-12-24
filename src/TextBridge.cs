@@ -22,15 +22,14 @@ public static class TextBridge
         lastReadTop = null;
         var text = await Task.Run(AutomationSelectedText).WaitAsync(TimeSpan.FromMilliseconds(600)).ContinueWith(t => t.IsCompletedSuccessfully ? t.Result : null);
         if (!string.IsNullOrEmpty(text)) return text;
-        // Copying a whole document can take a moment in some apps; a missed Ctrl+C gets one more try.
-        for (var attempt = 1; attempt <= 2; attempt++)
-        {
-            var copied = await CopySelectionAsync();
-            if (!string.IsNullOrEmpty(copied)) return copied;
-            DebugLog.Note($"read: Ctrl+C try {attempt} found nothing");
-        }
-        return null;
+        return await CopySelectionAsync();
     }
+
+    /// <summary>
+    /// How long each Ctrl+C gets (ms). The second one catches a Ctrl+C the app missed, or one sent right
+    /// after Ctrl+A before the selection settled; it waits longer, as copying a whole document can take a moment.
+    /// </summary>
+    private static readonly int[] CopyWaits = [500, 1500];
 
     /// <summary>
     /// Puts <paramref name="text"/> where <paramref name="original"/> is selected in <paramref name="target"/>.
@@ -192,9 +191,18 @@ public static class TextBridge
         var saved = ClipboardSnapshot.Take();
         var before = Native.GetClipboardSequenceNumber();
         await ReleaseModifiersAsync();
-        Native.SendCtrl(Native.VK_C);
-        for (var i = 0; i < 40 && Native.GetClipboardSequenceNumber() == before; i++) await Task.Delay(25);
+        var sent = 0;
+        foreach (var wait in CopyWaits)
+        {
+            Native.SendCtrl(Native.VK_C);
+            sent++;
+            for (var i = 0; i < wait / 25 && Native.GetClipboardSequenceNumber() == before; i++) await Task.Delay(25);
+            if (Native.GetClipboardSequenceNumber() != before) break;
+            DebugLog.Note($"read: Ctrl+C try {sent} found nothing");
+        }
         if (Native.GetClipboardSequenceNumber() == before) return null;
+        // A slow app may answer both; the later copy must not land after the clipboard is put back.
+        if (sent > 1) await Task.Delay(150);
         string? text = null;
         TrySetClipboard(() =>
         {

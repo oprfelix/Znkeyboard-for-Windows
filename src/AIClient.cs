@@ -12,16 +12,16 @@ using System.Threading.Tasks;
 namespace ZnKeyboard;
 
 /// <summary>
-/// Translate into <see cref="Target"/> to send (replacing the selection), or (<see cref="IsRead"/>) a faithful
+/// Translate into <see cref="Target"/> to send (replacing the selection), sounding as <see cref="Style"/> says, or (<see cref="IsRead"/>) a faithful
 /// translation to read: of text selected while reading, or (<see cref="FromScreenshot"/>) of a screenshot.
 /// </summary>
-public sealed record RewriteMode(TranslateLanguage? Target, bool IsRead = false, bool FromScreenshot = false)
+public sealed record RewriteMode(TranslateLanguage? Target, bool IsRead = false, bool FromScreenshot = false, TranslateStyle Style = TranslateStyle.Auto)
 {
-    public static RewriteMode Translate(TranslateLanguage target) => new(target);
+    public static RewriteMode Translate(TranslateLanguage target, TranslateStyle style) => new(target, Style: style);
     public static RewriteMode Read(TranslateLanguage target, bool fromScreenshot = false) => new(target, true, fromScreenshot);
 }
 
-public enum RewriteFailure { MissingKey, MissingModel, BadEndpoint, TooLong, NoChange, Http, BadResponse, Network }
+public enum RewriteFailure { MissingKey, MissingModel, BadEndpoint, TooLong, NoChange, Http, BadResponse, Network, TimedOut }
 
 public sealed class RewriteException(RewriteFailure failure, int status = 0, string body = "") : Exception(body)
 {
@@ -43,6 +43,7 @@ public sealed class RewriteException(RewriteFailure failure, int status = 0, str
             => L.RegionUnsupported,
         RewriteFailure.Http => L.RequestRejected(Status, ProviderMessage(Body)),
         RewriteFailure.Network => L.NetworkFailed,
+        RewriteFailure.TimedOut => L.TimedOut,
         _ => L.BadResponse,
     };
 
@@ -85,8 +86,14 @@ public sealed class AIClient
 {
     public const int MaxSourceCharacters = 5_000;
     private const string GeminiBaseUrl = "https://generativelanguage.googleapis.com/v1beta/openai";
-    // A whole response, not a stream: translating a few thousand characters can take over a minute.
-    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(120) };
+    // Each request sets its own time limit.
+    private static readonly HttpClient Http = new() { Timeout = Timeout.InfiniteTimeSpan };
+
+    /// <summary>
+    /// The answer comes in one piece, so a long text gets longer; a short one shouldn't keep the user
+    /// waiting on a dead connection. Same as on iOS and the Mac.
+    /// </summary>
+    public static TimeSpan TimeLimit(string text) => TimeSpan.FromSeconds(Math.Min(90, 30 + text.Length / 20.0));
 
     public Provider Provider { get; }
     public string ApiKey { get; }
@@ -117,14 +124,20 @@ public sealed class AIClient
         if (Model.Length == 0) throw new RewriteException(RewriteFailure.MissingModel);
         if (baseUrl == null) throw new RewriteException(RewriteFailure.BadEndpoint);
         if (text.Length > MaxSourceCharacters) throw new RewriteException(RewriteFailure.TooLong);
+        // Some servers (DeepSeek, older OpenAI-compatible ones) only take plain JSON mode. One that has
+        // said so isn't asked again, which would cost a wasted request on every translation.
+        var server = $"{baseUrl} {Model}";
+        if (Settings.Current.TakesPlainJson(server)) return await WithRetriesAsync(() => RequestAsync(text, mode, strictSchema: false, cancel), cancel);
         try
         {
             return await WithRetriesAsync(() => RequestAsync(text, mode, strictSchema: true, cancel), cancel);
         }
         catch (RewriteException e) when (e.Failure == RewriteFailure.Http && e.Status is 400 or 404 or 422 && MentionsSchema(e.Body))
         {
-            // Some servers (DeepSeek, older OpenAI-compatible ones) only take plain JSON mode.
-            return await WithRetriesAsync(() => RequestAsync(text, mode, strictSchema: false, cancel), cancel);
+            var result = await WithRetriesAsync(() => RequestAsync(text, mode, strictSchema: false, cancel), cancel);
+            // Only once plain mode has worked, so an unrelated refusal isn't remembered.
+            Settings.Current.RememberPlainJson(server);
+            return result;
         }
     }
 
@@ -198,14 +211,16 @@ public sealed class AIClient
 
         string responseText;
         int status;
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancel);
+        limit.CancelAfter(TimeLimit(text));
         try
         {
-            using var response = await Http.SendAsync(request, cancel);
+            using var response = await Http.SendAsync(request, limit.Token);
             status = (int)response.StatusCode;
-            responseText = await response.Content.ReadAsStringAsync(cancel);
+            responseText = await response.Content.ReadAsStringAsync(limit.Token);
         }
         catch (HttpRequestException) { throw new RewriteException(RewriteFailure.Network); }
-        catch (TaskCanceledException) when (!cancel.IsCancellationRequested) { throw new RewriteException(RewriteFailure.Network); }
+        catch (OperationCanceledException) when (!cancel.IsCancellationRequested) { throw new RewriteException(RewriteFailure.TimedOut); }
 
         if (status is < 200 or >= 300)
         {
@@ -220,14 +235,17 @@ public sealed class AIClient
             var choice = JsonNode.Parse(responseText)?["choices"]?[0] ?? throw new RewriteException(RewriteFailure.BadResponse);
             // A cut-off answer is half a JSON object; say why instead of reporting a parse error.
             if ((string?)choice["finish_reason"] == "length") throw new RewriteException(RewriteFailure.TooLong);
-            var content = (string?)choice["message"]?["content"] ?? throw new RewriteException(RewriteFailure.BadResponse);
-            var result = ((string?)JsonNode.Parse(StripFences(content))?["text"])?.Trim();
+            var result = ((string?)Payload(choice["message"]?["content"])?["text"])?.Trim();
             if (string.IsNullOrEmpty(result)) throw new RewriteException(RewriteFailure.BadResponse);
             // Text already in the reading language comes back as is, which is fine for reading.
             if (!mode.IsRead && result == text.Trim()) throw new RewriteException(RewriteFailure.NoChange);
             return result;
         }
-        catch (JsonException) { throw new RewriteException(RewriteFailure.BadResponse); }
+        // Not JSON, or JSON of another shape (a list or number where the object or text should be).
+        catch (Exception e) when (e is JsonException or InvalidOperationException or FormatException or ArgumentOutOfRangeException)
+        {
+            throw new RewriteException(RewriteFailure.BadResponse);
+        }
     }
 
     /// <summary>The models the server lists; also how a key is checked. Only a custom server's list is offered.</summary>
@@ -237,17 +255,19 @@ public sealed class AIClient
         if (ApiKey.Length == 0 || baseUrl == null) return new([], 0, null);
         using var request = new HttpRequestMessage(HttpMethod.Get, $"{baseUrl}/models");
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", ApiKey);
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancel);
+        limit.CancelAfter(TimeSpan.FromSeconds(15));
         try
         {
-            using var response = await Http.SendAsync(request, cancel);
-            var text = await response.Content.ReadAsStringAsync(cancel);
+            using var response = await Http.SendAsync(request, limit.Token);
+            var text = await response.Content.ReadAsStringAsync(limit.Token);
             var status = (int)response.StatusCode;
             if (!response.IsSuccessStatusCode) return new([], status, RewriteException.ProviderMessage(text));
             var ids = JsonNode.Parse(text)?["data"]?.AsArray().Select(m => (string?)m?["id"]).OfType<string>().ToArray() ?? [];
             return new(ids.Select(id => id.Replace("models/", "")).Distinct().OrderBy(id => id).ToArray(), status, null);
         }
         catch (HttpRequestException) { return new([], 0, null); }
-        catch (TaskCanceledException) when (!cancel.IsCancellationRequested) { return new([], 0, null); }
+        catch (OperationCanceledException) when (!cancel.IsCancellationRequested) { return new([], 0, null); }
         catch (JsonException) { return new([], 200, null); }
     }
 
@@ -267,6 +287,24 @@ public sealed class AIClient
         var estimate = cjk + (text.Length - cjk) / 3;
         return Math.Clamp(estimate * 3 / 2 + 200, 2_000, 8_000);
     }
+
+    /// <summary>The answer's JSON object. Servers send it as text, as a list of parts, or already decoded.</summary>
+    public static JsonNode? Payload(JsonNode? content)
+    {
+        if (content is JsonObject) return content;
+        var text = content is JsonArray parts
+            ? string.Concat(parts.Select(part => part is JsonObject ? (string?)part["text"] : (string?)part))
+            : (string?)content;
+        return text == null ? null : JsonNode.Parse(StripFences(StripThinking(text)));
+    }
+
+    /// <summary>
+    /// Reasoning models on some servers put their thinking before the answer. Only there: the same
+    /// tags inside the answer belong to the user's text.
+    /// </summary>
+    private static string StripThinking(string content) =>
+        System.Text.RegularExpressions.Regex.Replace(content, @"\A\s*(?:<(think|reasoning)>.*?</\1>\s*)+", "",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Singleline);
 
     /// <summary>Some models wrap JSON in ``` fences despite the schema.</summary>
     private static string StripFences(string content)
@@ -290,7 +328,7 @@ public static class Prompts
         if (mode.Target is { } target && Load("translate") is { } translate)
         {
             // Last, so it overrides the language-matching rules above.
-            parts.Add(translate.Replace("{language}", target.Name));
+            parts.Add(translate.Replace("{language}", target.Name) + mode.Style.Prompt());
         }
         return string.Join("\n\n---\n\n", parts);
     }

@@ -13,7 +13,7 @@ public sealed class Controller
 {
     private readonly ReviewWindow panel = new();
     private CancellationTokenSource? running;
-    /// <summary>The text being worked on, kept so ↻ and the language menu don't read it again.</summary>
+    /// <summary>The text being worked on, kept so ↻ and the language and style menus don't read it again.</summary>
     private (string text, RewriteMode mode, AIClient client)? last;
 
     public Action OpenSettings { get; set; } = () => { };
@@ -27,35 +27,38 @@ public sealed class Controller
     {
         panel.OnOpenSettings = () => OpenSettings();
         panel.OnRetry = () => { if (last is { } l) Process(l.text, l.mode, l.client); };
+        // Whatever was still running for a closed card is dropped: nobody will see it.
+        panel.OnDismissed = () => running?.Cancel();
     }
 
     /// <summary>
     /// The AI 翻译 shortcut, as on the Mac: text selected in a text box is translated to replace it;
     /// text selected while reading (a web page, a document) gets a translation to read instead.
     /// </summary>
-    public async void RunTranslate()
-    {
-        // An app that doesn't answer UI Automation in time is taken for a text box, as before the check.
-        var inspect = Task.Run(() => TextBridge.InspectFocusedSelection([], reading: true).state);
-        var state = await Task.WhenAny(inspect, Task.Delay(800)) == inspect ? inspect.Result : TextBridge.SelectionState.Failed;
-        Run(state == TextBridge.SelectionState.Reading
-            ? RewriteMode.Read(Settings.Current.ReadTarget)
-            : RewriteMode.Translate(Settings.Current.Target));
-    }
+    public void RunTranslate() => Start(null);
 
     /// <summary>Translate the selection, or (<see cref="RewriteMode.IsRead"/>) translate text selected while reading.</summary>
-    public async void Run(RewriteMode mode)
+    public void Run(RewriteMode mode) => Start(mode);
+
+    /// <summary>Clears the last card and request, and returns the new request's own cancellation.</summary>
+    private CancellationTokenSource Begin()
     {
-        running?.Cancel();
-        var cancel = new CancellationTokenSource();
-        running = cancel;
-        last = null;
         // A card left open (pinned, or not yet dismissed) would show the old result while this one is read.
         panel.Close(clearResult: true);
+        running?.Cancel();
+        last = null;
+        panel.OnLanguageChange = _ => { };
+        panel.OnStyleChange = _ => { };
+        return running = new CancellationTokenSource();
+    }
 
+    /// <param name="wanted">What to do, or null to decide by whether the selection is in a text box.</param>
+    private async void Start(RewriteMode? wanted)
+    {
         // The window whose text is selected; the paste must land there.
         var source = Native.GetForegroundWindow();
         if (Native.IsOwnWindow(source)) source = IntPtr.Zero;
+        var cancel = Begin();
 
         var client = Settings.Current.CreateClient();
         if (client.ApiKey.Length == 0 || !client.HasValidEndpoint)
@@ -64,12 +67,26 @@ public sealed class Controller
             return;
         }
 
-        // Where the selection ends, asked alongside the read, so the card can open beside it; an app
-        // that hasn't answered by then just gets the pointer.
-        var where = Task.Run(() => TextBridge.InspectFocusedSelection([], mode.IsRead));
-        // Read the selection before showing anything: once the panel takes focus, Ctrl+C would copy from it.
-        var selection = await TextBridge.SelectedTextAsync();
-        panel.Anchor = where.IsCompletedSuccessfully && where.Result.state is TextBridge.SelectionState.Selected or TextBridge.SelectionState.Reading ? where.Result.end : null;
+        // What is selected, what kind of place it is in and where it ends, asked together.
+        var read = TextBridge.SelectedTextAsync();
+        var look = Task.Run(() => TextBridge.InspectFocusedSelection([], wanted?.IsRead ?? true));
+        // Most apps answer at once, and the card then opens beside the selection; one that doesn't gets it
+        // at the pointer. Either way it is up before the text is read, so the shortcut is seen to work.
+        // It never takes focus, so a simulated Ctrl+C still copies from the app.
+        await Task.WhenAny(look, Task.Delay(150));
+        if (cancel.IsCancellationRequested) return;
+        var mode = wanted ?? ModeFor(look);
+        panel.Anchor = look.IsCompletedSuccessfully && look.Result.state is TextBridge.SelectionState.Selected or TextBridge.SelectionState.Reading ? look.Result.end : null;
+        panel.ShowLoading(mode);
+        if (wanted == null && !look.IsCompleted)
+        {
+            // An app that doesn't answer UI Automation in time is taken for a text box.
+            await Task.WhenAny(look, Task.Delay(650));
+            if (cancel.IsCancellationRequested) return;
+            var now = ModeFor(look);
+            if (now.IsRead != mode.IsRead) panel.ShowLoading(mode = now);
+        }
+        var selection = await read;
         if (cancel.IsCancellationRequested) return;
         if (string.IsNullOrWhiteSpace(selection))
         {
@@ -78,18 +95,28 @@ public sealed class Controller
         }
 
         panel.OnReplace = text => _ = TextBridge.ReplaceSelectionAsync(source, selection, text);
-        // Picking another language in the card translates the same selection again and remembers it.
+        // Picking another language or style in the card translates the same selection again and remembers it.
         var reading = mode.IsRead;
         panel.OnLanguageChange = language =>
         {
             if (reading) Settings.Current.ScreenshotTarget = language.Code; else Settings.Current.TranslateTarget = language.Code;
             Settings.Current.Save();
-            Process(selection, reading ? RewriteMode.Read(language) : RewriteMode.Translate(language), client);
+            Process(selection, reading ? RewriteMode.Read(language) : RewriteMode.Translate(language, Settings.Current.Style), client);
+        };
+        panel.OnStyleChange = style =>
+        {
+            Settings.Current.Style = style;
+            Process(selection, RewriteMode.Translate(Settings.Current.Target, style), client);
         };
         // Text already in the reading language (Chinese) goes to English instead, as for screenshots.
         if (reading && mode.Target is { Code: "ZH" or "TW" } && ScreenText.IsMostlyChinese(selection)) mode = RewriteMode.Read(Languages.ByCode("EN"));
         Process(selection, mode, client);
     }
+
+    private static RewriteMode ModeFor(Task<(TextBridge.SelectionState state, System.Windows.Rect? end)> look) =>
+        look.IsCompletedSuccessfully && look.Result.state == TextBridge.SelectionState.Reading
+            ? RewriteMode.Read(Settings.Current.ReadTarget)
+            : RewriteMode.Translate(Settings.Current.Target, Settings.Current.Style);
 
     /// <summary>
     /// Screenshot translation: drag over part of the screen, read its text on this PC, and translate
@@ -101,11 +128,7 @@ public sealed class Controller
     public async void RunScreenshot()
     {
         if (capturing) return;
-        running?.Cancel();
-        var cancel = new CancellationTokenSource();
-        running = cancel;
-        last = null;
-        panel.Close(clearResult: true);
+        var cancel = Begin();
 
         // Key and address problems are fixed in Settings, before any dragging.
         var client = Settings.Current.CreateClient();

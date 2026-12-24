@@ -28,6 +28,9 @@ public sealed class ReviewWindow : Window
     private readonly SymbolIcon icon = new() { FontSize = 18, Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
     private readonly TextBlock title = new() { FontSize = 14, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
     private readonly ComboBox language = new() { Margin = new Thickness(8, 0, 0, 0), MinWidth = 140, VerticalAlignment = VerticalAlignment.Center };
+    /// <summary>How a translation to send sounds; hidden for translations to read, which stay faithful.</summary>
+    private readonly ComboBox style = new() { Margin = new Thickness(6, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center, ToolTip = L.TranslateStyleTitle };
+    private readonly Button close;
     private bool updatingLanguage;
     // Near the bottom of the screen the card opens above the pointer and grows upward from this edge.
     private bool growsUp;
@@ -40,7 +43,7 @@ public sealed class ReviewWindow : Window
     private readonly StackPanel leftButtons = new() { Orientation = Orientation.Horizontal };
     private readonly StackPanel rightButtons = new() { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
     private readonly Border card;
-    private RewriteMode mode = RewriteMode.Translate(Languages.ByCode("EN"));
+    private RewriteMode mode = RewriteMode.Translate(Languages.ByCode("EN"), TranslateStyle.Auto);
     private string? result;
     private string? original;
     private readonly Button pin;
@@ -55,6 +58,10 @@ public sealed class ReviewWindow : Window
     public Action OnOpenSettings { get; set; } = () => { };
     /// <summary>The user picked another target language in the header; translate again.</summary>
     public Action<TranslateLanguage> OnLanguageChange { get; set; } = _ => { };
+    /// <summary>The user picked another style in the header; translate again.</summary>
+    public Action<TranslateStyle> OnStyleChange { get; set; } = _ => { };
+    /// <summary>The card went away, however it was closed: its request is then no longer wanted.</summary>
+    public Action OnDismissed { get; set; } = () => { };
     /// <summary>Run the same text again (↻, or Try Again after an error).</summary>
     public Action OnRetry { get; set; } = () => { };
 
@@ -72,17 +79,17 @@ public sealed class ReviewWindow : Window
         ShowInTaskbar = false;
         ShowActivated = false;
         Topmost = true;
-        Width = 480;
+        // Room for the longest language and style names side by side in the header.
+        Width = 540;
         SizeToContent = SizeToContent.Height;
         FontFamily = new FontFamily("Segoe UI Variable Text, Microsoft YaHei UI, Segoe UI");
         FontSize = 14;
 
-        var close = new Button
+        close = new Button
         {
             Icon = new SymbolIcon(SymbolRegular.Dismiss16),
             Appearance = ControlAppearance.Transparent,
             Padding = new Thickness(6),
-            ToolTip = L.CloseHint,
             VerticalAlignment = VerticalAlignment.Center,
         };
         close.Click += (_, _) => Close(clearResult: true);
@@ -108,6 +115,7 @@ public sealed class ReviewWindow : Window
         header.Children.Add(icon);
         header.Children.Add(title);
         header.Children.Add(language);
+        header.Children.Add(style);
 
         var footer = new Grid { Margin = new Thickness(0, 14, 0, 0) };
         footer.Children.Add(leftButtons);
@@ -133,6 +141,10 @@ public sealed class ReviewWindow : Window
         language.SelectionChanged += (_, _) =>
         {
             if (!updatingLanguage && language.SelectedIndex >= 0) OnLanguageChange(Languages.All[language.SelectedIndex]);
+        };
+        style.SelectionChanged += (_, _) =>
+        {
+            if (!updatingLanguage && style.SelectedIndex >= 0) OnStyleChange(TranslateStyles.All[style.SelectedIndex]);
         };
         card.MouseLeftButtonDown += (_, e) =>
         {
@@ -185,14 +197,14 @@ public sealed class ReviewWindow : Window
                 Dispatcher.BeginInvoke(() => Close(clearResult: true));
                 return new IntPtr(1);
             }
-            if (vk == 0x0D && hasResult && !language.IsDropDownOpen)
+            if (vk == 0x0D && hasResult && !language.IsDropDownOpen && !style.IsDropDownOpen)
             {
                 Dispatcher.BeginInvoke(Primary);
                 return new IntPtr(1);
             }
             if (vk == 0x43 && hasResult && Native.IsDown(Native.VK_CONTROL) && !Native.IsDown(Native.VK_MENU))
             {
-                Dispatcher.BeginInvoke(() => CopyAndClose(result));
+                Dispatcher.BeginInvoke(() => Copy(result));
                 return new IntPtr(1);
             }
         }
@@ -200,7 +212,7 @@ public sealed class ReviewWindow : Window
     }
 
     /// <summary>
-    /// A click outside the card (and its language list) closes it; clicking into the text would move
+    /// A click outside the card (and its lists) closes it; clicking into the text would move
     /// the selection anyway. A pinned card stays, and stops taking Enter, Esc and Ctrl+C from the app clicked.
     /// </summary>
     private IntPtr MouseHook(int code, IntPtr wParam, IntPtr lParam)
@@ -233,7 +245,12 @@ public sealed class ReviewWindow : Window
         language.Visibility = target == null ? Visibility.Collapsed : Visibility.Visible;
         language.ItemsSource = Languages.All.Select(l => l.Label).ToList();
         if (target != null) language.SelectedIndex = Languages.All.ToList().FindIndex(l => l.Code == target.Code);
-        language.IsEnabled = false;
+        style.Visibility = next.IsRead ? Visibility.Collapsed : Visibility.Visible;
+        style.ItemsSource = TranslateStyles.All.Select(L.StyleName).ToList();
+        style.SelectedIndex = Array.IndexOf(TranslateStyles.All, next.Style);
+        style.ToolTip = L.TranslateStyleTitle;
+        close.ToolTip = L.CloseHint;
+        language.IsEnabled = style.IsEnabled = false;
         updatingLanguage = false;
 
         body.Children.Clear();
@@ -248,7 +265,7 @@ public sealed class ReviewWindow : Window
     {
         result = text;
         original = recognised;
-        language.IsEnabled = true;
+        language.IsEnabled = style.IsEnabled = true;
         body.Children.Clear();
         if (recognised != null)
         {
@@ -264,13 +281,15 @@ public sealed class ReviewWindow : Window
         rightButtons.Children.Clear();
         if (mode.IsRead)
         {
-            if (recognised != null) leftButtons.Children.Add(TextButton(L.CopyOriginal, SymbolRegular.TextQuote20, () => CopyAndClose(original)));
+            copyOriginal = TextButton(L.CopyOriginal, SymbolRegular.TextQuote20, () => Copy(original));
+            if (recognised != null) leftButtons.Children.Add(copyOriginal);
             leftButtons.Children.Add(IconButton(SymbolRegular.ArrowClockwise20, L.Regenerate, () => OnRetry()));
-            rightButtons.Children.Add(PrimaryButton(L.CopyTranslation + "   ↵", Primary));
+            copyTranslation = PrimaryButton(L.CopyTranslation + "   ↵", Primary);
+            rightButtons.Children.Add(copyTranslation);
         }
         else
         {
-            leftButtons.Children.Add(IconButton(SymbolRegular.Copy20, L.CopyHint, () => CopyAndClose(result)));
+            leftButtons.Children.Add(IconButton(SymbolRegular.Copy20, L.CopyHint, () => Copy(result)));
             leftButtons.Children.Add(IconButton(SymbolRegular.ArrowClockwise20, L.Regenerate, () => OnRetry()));
             rightButtons.Children.Add(PrimaryButton(L.Replace + "   ↵", Primary));
         }
@@ -284,7 +303,8 @@ public sealed class ReviewWindow : Window
         pinnable = false;
         keysReleased = false;
         UpdatePin();
-        language.IsEnabled = true;
+        // Another language or style is another try, so only where trying again makes sense.
+        language.IsEnabled = style.IsEnabled = canRetry;
         body.Children.Clear();
         var warning = new SymbolIcon(SymbolRegular.Warning20) { FontSize = 18, Margin = new Thickness(0, 1, 10, 0), VerticalAlignment = VerticalAlignment.Top };
         warning.SetResourceReference(ForegroundProperty, "SystemFillColorCautionBrush");
@@ -321,7 +341,9 @@ public sealed class ReviewWindow : Window
     public void Close(bool clearResult)
     {
         if (clearResult) result = null;
+        if (!IsVisible) return;
         Hide();
+        OnDismissed();
     }
 
     private void Primary()
@@ -329,18 +351,41 @@ public sealed class ReviewWindow : Window
         if (result is not { } text) return;
         if (mode.IsRead)
         {
-            CopyAndClose(text);
+            Copy(text);
             return;
         }
-        result = null;
-        Hide();
+        Close(clearResult: true);
         OnReplace(text);
     }
 
-    private void CopyAndClose(string? text)
+    private Button? copyOriginal, copyTranslation;
+
+    /// <summary>Copies <paramref name="text"/>. A pinned card stays, its button saying 已复制 for a moment; any other closes.</summary>
+    private void Copy(string? text)
     {
-        if (text != null) TextBridge.TrySetClipboard(() => Clipboard.SetText(text));
-        Close(clearResult: true);
+        var copied = text != null && TextBridge.TrySetClipboard(() => Clipboard.SetText(text));
+        if (!StaysOpen)
+        {
+            Close(clearResult: true);
+            return;
+        }
+        // Another app holding the clipboard: don't claim it was copied.
+        if (!copied) return;
+        // The same text in both reads as the translation, which is what Enter and Ctrl+C copy.
+        if (text == result) Confirm(copyTranslation, L.CopyTranslation + "   ↵", null);
+        else Confirm(copyOriginal, L.CopyOriginal, SymbolRegular.TextQuote20);
+    }
+
+    private static async void Confirm(Button? button, string label, SymbolRegular? symbol)
+    {
+        if (button == null) return;
+        // The button keeps its width, so nothing beside it moves.
+        button.MinWidth = button.ActualWidth;
+        button.Content = L.Copied;
+        button.Icon = new SymbolIcon(SymbolRegular.Checkmark20);
+        await System.Threading.Tasks.Task.Delay(1500);
+        button.Content = label;
+        button.Icon = symbol is { } original ? new SymbolIcon(original) : null;
     }
 
     /// <summary>Shows the card near the pointer with a short fade and grow; already visible, it only re-lays out.</summary>

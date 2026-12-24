@@ -17,6 +17,19 @@ public static class L
     // Tray menu
     public static string TranslateTo(TranslateLanguage language) => T($"AI 翻译为{language.DisplayName}", $"Translate to {language.DisplayName}");
     public static string TranslateMenu => T("AI 翻译语言", "Translation Language");
+    /// <summary>The pill's button, with the language in its own menu beside it.</summary>
+    public static string TranslateButton => T("AI 翻译", "Translate");
+    public static string ReadButton => T("翻译", "Translate");
+    public static string TranslateStyleTitle => T("翻译风格", "Style");
+    public static string TranslateStyleNote => T("只影响「AI 翻译」的语气，阅读和截图翻译始终忠于原文", "How Translate in text boxes sounds. Reading and screenshot translations always stay faithful to the original");
+    public static string StyleName(TranslateStyle style) => style switch
+    {
+        TranslateStyle.Casual => T("日常", "Casual"),
+        TranslateStyle.Business => T("商务", "Business"),
+        TranslateStyle.Polite => T("礼貌", "Polite"),
+        TranslateStyle.Concise => T("简洁", "Concise"),
+        _ => T("自动", "Automatic"),
+    };
     public static string TranslateShort => T("AI 翻译为", "Translate to");
     public static string SettingsMenu => T("设置…", "Settings…");
     public static string Quit => T("退出 ZnKeyboard", "Quit ZnKeyboard");
@@ -71,6 +84,7 @@ public static class L
     public static string CopyHint => T("复制结果（Ctrl+C）", "Copy the result (Ctrl+C)");
     public static string ScreenshotTranslateTo => T("截图翻译为", "Screenshot to");
     public static string OriginalText => T("原文", "Original");
+    public static string Copied => T("已复制", "Copied");
     public static string CopyOriginal => T("复制原文", "Copy Original");
     public static string CopyTranslation => T("复制译文", "Copy Translation");
     public static string NoTextFound => T("截图里没有识别到文字。", "No text found in the screenshot.");
@@ -93,6 +107,7 @@ public static class L
         ? T($"服务商拒绝了请求（{code}）。", $"The provider rejected the request ({code}).")
         : T($"服务商拒绝了请求（{code}）：{reason}", $"The provider rejected the request ({code}): {reason}");
     public static string BadResponse => T("AI 没有返回可用的结果，请再试一次。", "The AI returned nothing usable. Try again.");
+    public static string TimedOut => T("AI 服务没有及时回应，请稍后重试。", "The AI service took too long to answer. Try again in a moment.");
     public static string NetworkFailed => T("无法连接 AI 服务，请检查网络和 API 地址。", "Couldn't reach the AI service. Check your connection and API address.");
 
     // Settings

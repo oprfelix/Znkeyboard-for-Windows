@@ -17,10 +17,10 @@ using TextBlock = System.Windows.Controls.TextBlock;
 namespace ZnKeyboard;
 
 /// <summary>
-/// Shows AI 翻译为 [EN ▾] next to text the user selects in an editable field: after a mouse
+/// Shows [AI 翻译] EN ▾ next to text the user selects in an editable field: after a mouse
 /// drag, double or triple click (at the pointer), or Ctrl+A / Shift+arrows (under the selection,
 /// where the app reports it). Text selected with the mouse while reading (a web page, a document)
-/// gets 翻译为 [ZH ▾] alone, into the reading language screenshots use. Typing, clicking elsewhere or switching windows
+/// gets [翻译] ZH ▾ alone, into the reading language screenshots use. Typing, clicking elsewhere or switching windows
 /// hides it. The pill never takes focus, so the selection stays where it is. Nothing is read or
 /// sent until a button is clicked.
 /// </summary>
@@ -33,7 +33,7 @@ public sealed class SelectionPill : IDisposable
     public Func<bool> IsSuspended { get; set; } = () => false;
 
     private readonly Window window;
-    private readonly TextBlock chipText = new() { FontSize = 11, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
+    private readonly TextBlock chipText = new() { FontSize = 12, FontWeight = FontWeights.Medium, VerticalAlignment = VerticalAlignment.Center };
     private readonly Button chip;
     private readonly Button translateButton;
     /// <summary>Showing for read-only text: translate only, into the reading language.</summary>
@@ -53,28 +53,25 @@ public sealed class SelectionPill : IDisposable
 
     public SelectionPill()
     {
-        // The target language as an accent chip, like the Mac and Android versions.
-        chipText.SetResourceReference(TextBlock.ForegroundProperty, "TextOnAccentFillColorPrimaryBrush");
+        // Translating is what the pill is for, so it alone is filled; the language beside it is a quiet
+        // menu, as on the Mac.
+        chipText.SetResourceReference(TextBlock.ForegroundProperty, "TextFillColorSecondaryBrush");
         var chevron = new SymbolIcon(SymbolRegular.ChevronDown12) { FontSize = 9, Margin = new Thickness(3, 1, 0, 0) };
-        chevron.SetResourceReference(Control.ForegroundProperty, "TextOnAccentFillColorPrimaryBrush");
-        var chipFace = new Border
-        {
-            CornerRadius = new CornerRadius(9),
-            Padding = new Thickness(8, 2, 7, 3),
-            Child = new StackPanel { Orientation = Orientation.Horizontal, Children = { chipText, chevron } },
-        };
-        chipFace.SetResourceReference(Border.BackgroundProperty, "AccentFillColorDefaultBrush");
+        chevron.SetResourceReference(Control.ForegroundProperty, "TextFillColorSecondaryBrush");
         chip = new Button
         {
-            Content = chipFace,
+            Content = new StackPanel { Orientation = Orientation.Horizontal, Children = { chipText, chevron } },
             Appearance = ControlAppearance.Transparent,
             BorderThickness = new Thickness(0),
-            Padding = new Thickness(2, 0, 4, 0),
+            CornerRadius = new CornerRadius(14),
+            Padding = new Thickness(9, 5, 8, 5),
+            Margin = new Thickness(2, 0, 0, 0),
+            VerticalAlignment = VerticalAlignment.Stretch,
             Cursor = System.Windows.Input.Cursors.Hand,
             ToolTip = L.TranslateMenu,
         };
         chip.Click += (_, _) => ChooseLanguage();
-        var translate = translateButton = Flat(L.TranslateShort, SymbolRegular.Translate16, () =>
+        var translate = translateButton = Filled(L.TranslateButton, SymbolRegular.Translate16, () =>
         {
             Hide();
             if (reading) OnRead(); else OnTranslate();
@@ -83,7 +80,7 @@ public sealed class SelectionPill : IDisposable
         {
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(18),
-            Padding = new Thickness(4, 3, 4, 3),
+            Padding = new Thickness(3),
             Margin = new Thickness(10, 8, 10, 14),
             Effect = new DropShadowEffect { BlurRadius = 16, ShadowDepth = 4, Direction = 270, Opacity = 0.18 },
             Child = new StackPanel
@@ -282,7 +279,7 @@ public sealed class SelectionPill : IDisposable
 
         sourceWindow = foreground;
         reading = readingText;
-        translateButton.Content = reading ? L.ReadShort : L.TranslateShort;
+        translateButton.Content = reading ? L.ReadButton : L.TranslateButton;
         var target = reading ? settings.ReadTarget : settings.Target;
         chipText.Text = target.Code;
         chip.ToolTip = reading ? L.ScreenshotTarget : L.TranslateMenu;
@@ -338,16 +335,18 @@ public sealed class SelectionPill : IDisposable
         menu.IsOpen = true;
     }
 
-    /// <summary>A borderless pill segment with an icon; the shortcut shows in its tooltip.</summary>
-    private static Button Flat(string label, SymbolRegular symbol, Action action)
+    /// <summary>The accent-filled button with an icon; the shortcut shows in its tooltip.</summary>
+    private static Button Filled(string label, SymbolRegular symbol, Action action)
     {
         var button = new Button
         {
             Content = label,
             Icon = new SymbolIcon(symbol) { FontSize = 14 },
-            Appearance = ControlAppearance.Transparent,
+            Appearance = ControlAppearance.Primary,
             BorderThickness = new Thickness(0),
-            Padding = new Thickness(10, 5, 10, 5),
+            CornerRadius = new CornerRadius(14),
+            FontWeight = FontWeights.SemiBold,
+            Padding = new Thickness(12, 5, 12, 5),
             Cursor = System.Windows.Input.Cursors.Hand,
         };
         button.Click += (_, _) => action();

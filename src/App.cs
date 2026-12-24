@@ -66,7 +66,7 @@ public sealed class App : Application
         {
             // A pinned card sits beside what's being read, so selections there still get the pill.
             IsSuspended = () => controller.IsPanelVisible && !controller.IsPanelPinned,
-            OnTranslate = () => controller.Run(RewriteMode.Translate(Settings.Current.Target)),
+            OnTranslate = () => controller.Run(RewriteMode.Translate(Settings.Current.Target, Settings.Current.Style)),
             OnRead = () => controller.Run(RewriteMode.Read(Settings.Current.ReadTarget)),
         };
 
@@ -191,23 +191,12 @@ public sealed class App : Application
         }
         menu.Items.Add(Item(L.ScreenshotTranslate, '', () => RunFromMenu(ShortcutAction.Screenshot), settings.ShortcutFor(ShortcutAction.Screenshot)));
         menu.Items.Add(Item(L.TranslateTo(settings.Target), '', () => RunFromMenu(ShortcutAction.Translate), settings.ShortcutFor(ShortcutAction.Translate)));
-        // Two lists: what text boxes are translated into, and what reading and screenshots are.
-        var languages = new Forms.ToolStripMenuItem(L.TranslateMenu);
-        foreach (var reading in new[] { false, true })
-        {
-            if (reading) languages.DropDownItems.Add(new Forms.ToolStripSeparator());
-            languages.DropDownItems.Add(new Forms.ToolStripMenuItem(reading ? L.ScreenshotTarget : L.TranslateMenu) { Enabled = false });
-            var current = reading ? settings.ScreenshotTarget : settings.TranslateTarget;
-            foreach (var language in Languages.All)
-            {
-                languages.DropDownItems.Add(new Forms.ToolStripMenuItem(language.Label, null, (_, _) =>
-                {
-                    if (reading) Settings.Current.ScreenshotTarget = language.Code; else Settings.Current.TranslateTarget = language.Code;
-                    Settings.Current.Save();
-                }) { Checked = language.Code == current });
-            }
-        }
-        menu.Items.Add(languages);
+        // How text boxes are translated, then what reading and screenshots are translated into.
+        menu.Items.Add(Choices(L.TranslateMenu, '\uE774', Languages.All, l => l.Label, l => l.Code == settings.TranslateTarget,
+            l => { settings.TranslateTarget = l.Code; settings.Save(); }));
+        menu.Items.Add(Choices(L.TranslateStyleTitle, '\uE90A', TranslateStyles.All, L.StyleName, s => s == settings.Style, s => settings.Style = s));
+        menu.Items.Add(Choices(L.ScreenshotTarget, '\uE736', Languages.All, l => l.Label, l => l.Code == settings.ScreenshotTarget,
+            l => { settings.ScreenshotTarget = l.Code; settings.Save(); }));
         menu.Items.Add(new Forms.ToolStripSeparator());
         menu.Items.Add(Item(L.SettingsMenu, '', ShowSettings));
         menu.Items.Add(Item(L.CheckForUpdates, '', Updates.Check));
@@ -215,6 +204,16 @@ public sealed class App : Application
         menu.Items.Add(Item(L.OpenLog, null, DebugLog.Open));
         menu.Items.Add(new Forms.ToolStripSeparator());
         menu.Items.Add(Item(L.Quit, '', Shutdown));
+    }
+
+    /// <summary>A submenu to pick one of <paramref name="choices"/>, the current one ticked.</summary>
+    private static Forms.ToolStripMenuItem Choices<T>(string title, char glyph, System.Collections.Generic.IEnumerable<T> choices,
+        Func<T, string> label, Func<T, bool> isCurrent, Action<T> choose)
+    {
+        var menu = new Forms.ToolStripMenuItem(title, Glyph(glyph));
+        foreach (var choice in choices)
+            menu.DropDownItems.Add(new Forms.ToolStripMenuItem(label(choice), null, (_, _) => choose(choice)) { Checked = isCurrent(choice) });
+        return menu;
     }
 
     private static Forms.ToolStripMenuItem Item(string text, char? glyph, Action action, Shortcut? shortcut = null) =>
@@ -267,6 +266,10 @@ public sealed class App : Application
         {
             settingsWindow = new SettingsWindow(this);
             settingsWindow.Closed += (_, _) => settingsWindow = null;
+        }
+        else
+        {
+            settingsWindow.Refresh();
         }
         settingsWindow.Show();
         if (settingsWindow.WindowState == WindowState.Minimized) settingsWindow.WindowState = WindowState.Normal;

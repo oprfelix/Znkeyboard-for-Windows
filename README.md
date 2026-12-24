@@ -4,19 +4,21 @@ System tray companion to ZnKeyboard for Android and macOS: translate selected te
 `deepseek-flash` by default), Google Gemini (Flash-Lite models only), or any OpenAI-compatible API at
 an address you enter, each with its own key in Windows Credential Manager.
 
-- Select text in a text box (drag, double-click, Ctrl+A) and AI 翻译为 [EN ▾] appears beside it.
+- Select text in a text box (drag, double-click, Ctrl+A) and [AI 翻译] EN ▾ appears beside it.
 - Reading translation (on by default, Settings → Usage): select text on a web page or in a document with the
-  mouse and 翻译为 [ZH ▾] appears; it translates faithfully into the reading language screenshots use, and
+  mouse and [翻译] ZH ▾ appears; it translates faithfully into the reading language screenshots use, and
   the card shows the original above the translation, each to copy.
 - **Ctrl+Shift+E** AI 翻译: text selected in a text box is translated in place; text selected on a web page
   or in a document gets a translation to read (changeable in Settings, as is the next one)
+- Five styles for translations to send (automatic, casual, business, polite, concise), chosen on the card, in the
+  tray menu or in Settings → Usage, with the same instructions as on iOS and the Mac.
 - **Ctrl+Shift+2** screenshot translate: drag over part of the screen; its text is recognised on this PC
   (Windows OCR) and translated faithfully into your reading language (Simplified Chinese by default;
-  Chinese text goes to English). The image never leaves the PC.
+  Chinese text goes to English). Text in columns is read column by column. The image never leaves the PC.
 - A card near the pointer shows the result: **Enter** replaces the selection, **Esc** cancels, **Ctrl+C** copies. When translating, its header switches the target language and translates again.
 - Clicking elsewhere closes the card. Translations to read (reading and screenshot) have a pin in the header that
-  keeps them open, remembered for next time.
-- Tray icon menu: screenshot translate, translate, target language, Settings, Check for Updates,
+  keeps them open, also after copying, remembered for next time.
+- Tray icon menu: screenshot translate, translate, target language, style, reading language, Settings, Check for Updates,
   About, Quit. Double-click opens Settings.
 - Settings follow the Windows 11 style (Fluent controls, Mica, light/dark) through WPF-UI (MIT).
 

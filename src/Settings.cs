@@ -86,6 +86,10 @@ public sealed class Settings
     /// <summary>No default: a model ID only means something on the address the user typed.</summary>
     public string OpenAIModel { get; set; } = "";
     public string TranslateTarget { get; set; } = "EN";
+    /// <summary>How AI 翻译 sounds: "auto" (as the text itself sounds), "casual", "business", "polite" or "concise".</summary>
+    public string TranslateStyle { get; set; } = "auto";
+    /// <summary>Servers (address and model) that refused a JSON schema and take plain JSON mode instead.</summary>
+    public System.Collections.Generic.List<string>? PlainJsonServers { get; set; }
     /// <summary>The language translations to read go into: text selected while reading, and screenshots. Kept under its 0.4 name.</summary>
     public string ScreenshotTarget { get; set; } = "ZH";
     /// <summary>"system", "zh" or "en".</summary>
@@ -230,6 +234,24 @@ public sealed class Settings
     }
 
     public TranslateLanguage Target => Languages.ByCode(TranslateTarget);
+
+    [JsonIgnore]
+    public TranslateStyle Style
+    {
+        get => TranslateStyles.ByCode(TranslateStyle);
+        set { TranslateStyle = value.Code(); Save(); }
+    }
+
+    public bool TakesPlainJson(string server) => PlainJsonServers?.Contains(server) == true;
+
+    public void RememberPlainJson(string server)
+    {
+        if (TakesPlainJson(server)) return;
+        var servers = PlainJsonServers ??= new();
+        servers.Add(server);
+        if (servers.Count > 20) servers.RemoveAt(0);
+        Save();
+    }
 
     /// <summary>The model for <paramref name="provider"/>. DeepSeek and Google fall back to their default unless a listed model is saved.</summary>
     public string ModelFor(Provider provider) => provider switch

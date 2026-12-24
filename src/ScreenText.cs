@@ -64,7 +64,37 @@ public static class ScreenText
         var decoder = await BitmapDecoder.CreateAsync(png.AsRandomAccessStream());
         using var bitmap = await decoder.GetSoftwareBitmapAsync(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Premultiplied);
         var result = await engine.RecognizeAsync(bitmap);
-        return string.Join("\n", result.Lines.Select(line => JoinWords(line.Words.Select(w => w.Text))));
+        return InReadingOrder(result.Lines.Select(line => line.Words
+            .Select(w => (w.Text, new TextBox2D(w.BoundingRect.X, w.BoundingRect.Y, w.BoundingRect.Width, w.BoundingRect.Height))).ToList()).ToList());
+    }
+
+    /// <summary>
+    /// The recognised lines, one per line. Text in columns comes column by column: there a line that
+    /// Windows read straight across the gap is cut at it. Anything else keeps Windows' own lines and order.
+    /// </summary>
+    internal static string InReadingOrder(List<List<(string text, TextBox2D box)>> lines)
+    {
+        var words = lines.SelectMany(line => line).ToList();
+        if (words.Count == 0) return "";
+        var gap = words.Select(w => w.box.Height).Order().ElementAt(words.Count / 2) * 1.2;
+        var pieces = new List<List<(string text, TextBox2D box)>>();
+        foreach (var line in lines)
+        {
+            var right = double.NegativeInfinity;
+            foreach (var word in line)
+            {
+                if (word.box.Left > right + gap) pieces.Add([]);
+                pieces[^1].Add(word);
+                right = word.box.Right;
+            }
+        }
+        var boxes = pieces.Select(piece =>
+        {
+            double left = piece.Min(w => w.box.Left), top = piece.Min(w => w.box.Top);
+            return new TextBox2D(left, top, piece.Max(w => w.box.Right) - left, piece.Max(w => w.box.Bottom) - top);
+        }).ToList();
+        var ordered = ReadingOrder.Columns(boxes) is { } order ? order.Select(i => pieces[i]) : lines;
+        return string.Join("\n", ordered.Select(line => JoinWords(line.Select(w => w.text))));
     }
 
     /// <summary>Windows' OCR splits Chinese into one "word" per character; spaces go only between Latin words.</summary>
