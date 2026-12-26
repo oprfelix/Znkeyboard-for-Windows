@@ -1,7 +1,7 @@
 # ZnKeyboard for Windows
 
 System tray companion to ZnKeyboard for Android and macOS: translate selected text in any Windows app, using the same prompts and 14 target languages. Providers: DeepSeek (address built in,
-`deepseek-flash` by default), Google Gemini (Flash-Lite models only), or any OpenAI-compatible API at
+`deepseek-flash` by default), Google Gemini (Flash-Lite or Helium), or any OpenAI-compatible API at
 an address you enter, each with its own key in Windows Credential Manager.
 
 - Select text in a text box (drag, double-click, Ctrl+A) and [AI 翻译] EN ▾ appears beside it.

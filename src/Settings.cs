@@ -55,19 +55,20 @@ public sealed record Shortcut(int Modifiers, int Key, string KeyName)
 public sealed class Settings
 {
     public const string DefaultGeminiModel = "gemini-3.5-flash-lite";
+    public const string HeliumModel = "gemini-helium";
     public const string DeepSeekBaseUrl = "https://api.deepseek.com";
     // Where the OpenAI-compatible provider's address starts before the user types their own.
     public const string DefaultOpenAIBaseUrl = "https://api.openai.com/v1";
     public const string DefaultDeepSeekModel = "deepseek-flash";
 
     /// <summary>
-    /// The models offered, as on iOS and Android: one fast, low-cost model for DeepSeek and the
-    /// Flash-Lite ones for Google, first the default. Empty for a custom server: its own list.
+    /// The models offered, as on iOS and Android: one fast, low-cost model for DeepSeek,
+    /// and for Google that and a stronger, dearer one; first the default. Empty for a custom server: its own list.
     /// </summary>
     public static string[] ModelsFor(Provider provider) => provider switch
     {
         Provider.DeepSeek => [DefaultDeepSeekModel],
-        Provider.Gemini => [DefaultGeminiModel, "gemini-3.1-flash-lite"],
+        Provider.Gemini => [DefaultGeminiModel, HeliumModel],
         _ => [],
     };
     /// <summary>The providers in the order the settings menu lists them.</summary>

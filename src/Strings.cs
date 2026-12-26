@@ -103,6 +103,9 @@ public static class L
         "Gemini isn't available in your region. Switch to DeepSeek in Settings, or reach Gemini through a proxy.");
     public static string ProviderBusy(int code) => T($"AI 服务商暂时繁忙（{code}），自动重试后仍未成功。请稍后再试，或在设置里换用其他服务商。",
         $"The AI provider is busy right now ({code}) and still didn't answer after a few tries. Try again shortly, or switch providers in Settings.");
+    public static string RateLimited => T("请求太频繁，或免费额度已用完（429）。请稍后再试，或检查账户额度。",
+        "Too many requests, or the free quota is used up (429). Try again later, or check your account.");
+    public static string OutOfCredit => T("AI 账户余额不足（402），请充值后再试。", "Your AI account is out of credit (402). Top it up and try again.");
     public static string RequestRejected(int code, string? reason) => reason == null
         ? T($"服务商拒绝了请求（{code}）。", $"The provider rejected the request ({code}).")
         : T($"服务商拒绝了请求（{code}）：{reason}", $"The provider rejected the request ({code}): {reason}");
@@ -126,8 +129,8 @@ public static class L
     public static string KeyUnverified(string reason) => T($"暂时无法验证 API Key：{reason}", $"Couldn't check the API key: {reason}");
     public static string Model => T("模型", "Model");
     public static string Recommended => T("推荐", "recommended");
-    public static string GeminiNote => T("只提供速度快、费用低的 Flash-Lite 模型。翻译时，选中的文字会发给 Google Gemini。",
-        "Only the fast, low-cost Flash-Lite models. When you translate, the selected text is sent to Google Gemini.");
+    public static string GeminiNote => T("Flash-Lite 速度快、费用低，适合日常翻译；Helium 更强，费用也更高。翻译时，选中的文字会发给 Google Gemini。",
+        "Flash-Lite is fast and low-cost, enough for everyday translation; Helium is stronger and costs more. When you translate, the selected text is sent to Google Gemini.");
     public static string ProviderNote => T("翻译用哪家 AI 服务", "Which AI service translates");
     public static string ApiBaseUrlNote => T("以 https:// 开头", "Starts with https://");
     public static string ModelNote => T("翻译使用的模型", "The model that translates");

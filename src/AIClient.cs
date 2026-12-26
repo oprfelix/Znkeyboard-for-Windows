@@ -37,10 +37,13 @@ public sealed class RewriteException(RewriteFailure failure, int status = 0, str
         RewriteFailure.BadEndpoint => L.BadEndpoint,
         RewriteFailure.TooLong => L.TooLong,
         RewriteFailure.NoChange => L.NoChange,
-        RewriteFailure.Http when Status is 401 or 403 => L.KeyRejected,
+        RewriteFailure.Http when Status == 429 => L.RateLimited,
         RewriteFailure.Http when IsBusy(Status) => L.ProviderBusy(Status),
         RewriteFailure.Http when ProviderMessage(Body) is { } reason && reason.Contains("location is not supported", StringComparison.OrdinalIgnoreCase)
             => L.RegionUnsupported,
+        // Google answers a wrong key with 400, not 401.
+        RewriteFailure.Http when Status is 401 or 403 || (Status == 400 && Body.Contains("api key", StringComparison.OrdinalIgnoreCase)) => L.KeyRejected,
+        RewriteFailure.Http when Status == 402 => L.OutOfCredit,
         RewriteFailure.Http => L.RequestRejected(Status, ProviderMessage(Body)),
         RewriteFailure.Network => L.NetworkFailed,
         RewriteFailure.TimedOut => L.TimedOut,
@@ -202,6 +205,8 @@ public sealed class AIClient
             ["max_tokens"] = MaxTokens(text),
             ["response_format"] = format,
         };
+        // Helium thinks hard unless told otherwise: slower, dearer, and it can use up max_tokens.
+        if (Model == Settings.HeliumModel) body["reasoning_effort"] = "minimal";
 
         using var request = new HttpRequestMessage(HttpMethod.Post, $"{baseUrl}/chat/completions")
         {
